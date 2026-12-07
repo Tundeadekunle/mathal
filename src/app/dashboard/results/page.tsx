@@ -21,6 +21,7 @@ import {
   AlertCircle,
   RefreshCw,
 } from "lucide-react";
+import TermCalendarSettingsCard from "@/components/TermCalendarSettingsCard";
 
 export default function ResultsDirectoryPage() {
   const { user } = useAuth();
@@ -270,6 +271,9 @@ export default function ResultsDirectoryPage() {
           </div>
         </div>
       )}
+
+      {/* Admin and Teacher Term Calendar & School Opened Settings */}
+      {canManageApproval && <TermCalendarSettingsCard compact />}
 
       {/* Admin and Teacher Bulk Approval Toolbar */}
       {canManageApproval && (

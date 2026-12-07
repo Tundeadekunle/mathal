@@ -166,6 +166,7 @@ model TermReport {
   timesAbsent         Int      @default(2)
   teacherRemark       String?
   principalRemark     String?
+  vacationDate        String?
   nextTermBegins      String?
   affectiveRating     String?  // JSON string
   psychomotorRating   String?  // JSON string
@@ -173,6 +174,20 @@ model TermReport {
   updatedAt           DateTime @updatedAt
 
   @@unique([studentId, session, term])
+}
+
+model TermSettings {
+  id                String   @id @default(cuid())
+  session           String   // e.g. "2024/2025"
+  term              String   // e.g. "First Term"
+  vacationDate      String?  // e.g. "December 18, 2025"
+  resumptionDate    String?  // e.g. "January 12, 2026"
+  timesSchoolOpened Int      @default(120)
+  updatedBy         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([session, term])
 }
 
 model CbtExam {

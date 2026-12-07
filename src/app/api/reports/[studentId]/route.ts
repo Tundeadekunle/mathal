@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { AFFECTIVE_DOMAINS, PSYCHOMOTOR_DOMAINS } from "@/lib/grading";
+import { formatTermDateDisplay } from "@/lib/term-dates";
 
 export async function GET(
   req: Request,
@@ -92,16 +93,26 @@ export async function GET(
     ).length || 116;
     const timesAbsent = attendances.filter((a) => a.status === "ABSENT").length || 4;
 
-    // Check for existing persisted teacher-evaluated report in Neon DB
-    const existingTermReport = await prisma.termReport.findUnique({
-      where: {
-        studentId_session_term: {
-          studentId: student.id,
-          session,
-          term,
+    // Check for existing persisted teacher-evaluated report and shared term settings in Neon DB
+    const [existingTermReport, termSettings] = await Promise.all([
+      prisma.termReport.findUnique({
+        where: {
+          studentId_session_term: {
+            studentId: student.id,
+            session,
+            term,
+          },
         },
-      },
-    });
+      }),
+      prisma.termSettings.findUnique({
+        where: {
+          session_term: {
+            session,
+            term,
+          },
+        },
+      }),
+    ]);
 
     // 1. Affective Domain Ratings:
     // If teacher already rated in Neon DB, use the teacher's ratings.
@@ -171,12 +182,15 @@ export async function GET(
       averageScore,
       position,
       totalStudents: peers.length || 1,
-      timesSchoolOpened: existingTermReport?.timesSchoolOpened || 120,
+      timesSchoolOpened:
+        existingTermReport?.timesSchoolOpened ?? termSettings?.timesSchoolOpened ?? 120,
       timesPresent,
       timesAbsent,
       teacherRemark,
       principalRemark,
-      nextTermBegins: existingTermReport?.nextTermBegins || "January 12, 2026",
+      vacationDate: existingTermReport?.vacationDate || termSettings?.vacationDate || "",
+      nextTermBegins:
+        existingTermReport?.nextTermBegins || termSettings?.resumptionDate || "January 12, 2026",
       affectiveRating,
       psychomotorRating,
       hasTeacherEvaluated: Boolean(existingTermReport?.affectiveRating || existingTermReport?.psychomotorRating),
@@ -270,10 +284,49 @@ export async function POST(
       term = "First Term",
       teacherRemark,
       principalRemark,
+      vacationDate,
       nextTermBegins,
+      timesSchoolOpened,
     } = body;
     const affectiveRating = body.affectiveRating || body.affectiveRatings;
     const psychomotorRating = body.psychomotorRating || body.psychomotorRatings;
+
+    // Validate optional timesSchoolOpened
+    let cleanTimesSchoolOpened: number | undefined;
+    if (timesSchoolOpened !== undefined && timesSchoolOpened !== null && timesSchoolOpened !== "") {
+      const parsedDays = Number(timesSchoolOpened);
+      if (!Number.isFinite(parsedDays) || !Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 366) {
+        return NextResponse.json(
+          { error: "Number of times school opened must be a whole number between 1 and 366." },
+          { status: 400 }
+        );
+      }
+      cleanTimesSchoolOpened = parsedDays;
+    }
+
+    const cleanVacationDate =
+      vacationDate !== undefined
+        ? typeof vacationDate === "string" && vacationDate.trim()
+          ? formatTermDateDisplay(vacationDate)
+          : null
+        : undefined;
+
+    const cleanNextTermBegins =
+      nextTermBegins !== undefined
+        ? typeof nextTermBegins === "string" && nextTermBegins.trim()
+          ? formatTermDateDisplay(nextTermBegins)
+          : null
+        : undefined;
+
+    // Load shared TermSettings defaults for this session & term
+    const termSettings = await prisma.termSettings.findUnique({
+      where: {
+        session_term: {
+          session,
+          term,
+        },
+      },
+    });
 
     // Compute academic scores & totals
     const scores = await prisma.scoreRecord.findMany({
@@ -339,11 +392,19 @@ export async function POST(
         averageScore,
         position,
         totalStudents: peers.length || 1,
+        timesSchoolOpened: cleanTimesSchoolOpened ?? termSettings?.timesSchoolOpened ?? 120,
         affectiveRating: JSON.stringify(cleanAffective),
         psychomotorRating: JSON.stringify(cleanPsychomotor),
         teacherRemark: teacherRemark || null,
         principalRemark: principalRemark || null,
-        nextTermBegins: nextTermBegins || "January 12, 2026",
+        vacationDate:
+          cleanVacationDate !== undefined
+            ? cleanVacationDate
+            : termSettings?.vacationDate || null,
+        nextTermBegins:
+          cleanNextTermBegins !== undefined
+            ? cleanNextTermBegins
+            : termSettings?.resumptionDate || "January 12, 2026",
       },
       update: {
         totalScore,
@@ -352,9 +413,13 @@ export async function POST(
         totalStudents: peers.length || 1,
         affectiveRating: JSON.stringify(cleanAffective),
         psychomotorRating: JSON.stringify(cleanPsychomotor),
+        ...(cleanTimesSchoolOpened !== undefined
+          ? { timesSchoolOpened: cleanTimesSchoolOpened }
+          : {}),
         ...(teacherRemark !== undefined ? { teacherRemark } : {}),
         ...(principalRemark !== undefined ? { principalRemark } : {}),
-        ...(nextTermBegins !== undefined ? { nextTermBegins } : {}),
+        ...(cleanVacationDate !== undefined ? { vacationDate: cleanVacationDate } : {}),
+        ...(cleanNextTermBegins !== undefined ? { nextTermBegins: cleanNextTermBegins } : {}),
       },
     });
 
@@ -366,10 +431,13 @@ export async function POST(
         studentId: upserted.studentId,
         session: upserted.session,
         term: upserted.term,
+        timesSchoolOpened: upserted.timesSchoolOpened,
         affectiveRating: cleanAffective,
         psychomotorRating: cleanPsychomotor,
         teacherRemark: upserted.teacherRemark,
         principalRemark: upserted.principalRemark,
+        vacationDate: upserted.vacationDate || "",
+        nextTermBegins: upserted.nextTermBegins || "",
       },
     });
   } catch (error: any) {

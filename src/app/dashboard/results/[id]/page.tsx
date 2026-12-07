@@ -31,6 +31,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { validateImageFile, compressPassportImage } from "@/lib/image-utils";
+import { formatTermDateDisplay, toDateInputValue } from "@/lib/term-dates";
 
 export default function StudentResultSheetPage() {
   const params = useParams();
@@ -53,6 +54,9 @@ export default function StudentResultSheetPage() {
   const [psychomotorRating, setPsychomotorRating] = useState<Record<string, number>>({});
   const [teacherRemark, setTeacherRemark] = useState("");
   const [principalRemark, setPrincipalRemark] = useState("");
+  const [timesSchoolOpened, setTimesSchoolOpened] = useState<string>("120");
+  const [vacationDateInput, setVacationDateInput] = useState("");
+  const [resumptionDateInput, setResumptionDateInput] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -75,6 +79,9 @@ export default function StudentResultSheetPage() {
             setPsychomotorRating(d.report.psychomotorRating || {});
             setTeacherRemark(d.report.teacherRemark || "");
             setPrincipalRemark(d.report.principalRemark || "");
+            setTimesSchoolOpened(String(d.report.timesSchoolOpened ?? 120));
+            setVacationDateInput(toDateInputValue(d.report.vacationDate));
+            setResumptionDateInput(toDateInputValue(d.report.nextTermBegins));
             return;
           }
         }
@@ -92,6 +99,9 @@ export default function StudentResultSheetPage() {
         setPsychomotorRating(rep?.psychomotorRating || {});
         setTeacherRemark(rep?.teacherRemark || "");
         setPrincipalRemark(rep?.principalRemark || "");
+        setTimesSchoolOpened(String(rep?.timesSchoolOpened ?? 120));
+        setVacationDateInput(toDateInputValue(rep?.vacationDate));
+        setResumptionDateInput(toDateInputValue(rep?.nextTermBegins));
       }
     }
 
@@ -170,6 +180,18 @@ export default function StudentResultSheetPage() {
     setSaveNotice(null);
     setSaveError(null);
 
+    const parsedDays = Number(timesSchoolOpened);
+    if (!Number.isFinite(parsedDays) || !Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 366) {
+      setSaveError("Number of times school opened must be a whole number between 1 and 366.");
+      setIsSaving(false);
+      return;
+    }
+
+    const formattedVacation = vacationDateInput ? formatTermDateDisplay(vacationDateInput) : "";
+    const formattedResumption = resumptionDateInput
+      ? formatTermDateDisplay(resumptionDateInput)
+      : report?.nextTermBegins || "";
+
     try {
       const res = await fetch(`/api/reports/${student.id}`, {
         method: "POST",
@@ -181,6 +203,9 @@ export default function StudentResultSheetPage() {
           psychomotorRating,
           teacherRemark,
           principalRemark,
+          timesSchoolOpened: parsedDays,
+          vacationDate: formattedVacation,
+          nextTermBegins: formattedResumption,
         }),
       });
 
@@ -190,7 +215,20 @@ export default function StudentResultSheetPage() {
         throw new Error(data.error || "Failed to save evaluation.");
       }
 
-      setSaveNotice(`Evaluation & Remarks successfully saved for ${student.firstName} in Neon DB!`);
+      setReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              timesSchoolOpened: parsedDays,
+              vacationDate: formattedVacation,
+              nextTermBegins: formattedResumption,
+              teacherRemark,
+              principalRemark,
+            }
+          : null
+      );
+
+      setSaveNotice(`Evaluation, Remarks & Term Dates successfully saved for ${student.firstName} in Neon DB!`);
       setTimeout(() => setSaveNotice(null), 4000);
     } catch (err: any) {
       setSaveError(err.message || "Could not save ratings and remarks to Neon DB.");
@@ -605,9 +643,30 @@ export default function StudentResultSheetPage() {
               <span className="text-[9px] sm:text-[10px] text-slate-500 uppercase font-semibold block">
                 Times School Opened
               </span>
-              <span className="font-semibold text-slate-900 text-xs">
-                {report.timesSchoolOpened} Days
-              </span>
+              {canRate ? (
+                <>
+                  <div className="flex items-center gap-1 mt-0.5 no-print">
+                    <input
+                      type="number"
+                      min={1}
+                      max={366}
+                      step={1}
+                      value={timesSchoolOpened}
+                      onChange={(e) => setTimesSchoolOpened(e.target.value)}
+                      className="w-16 px-1.5 py-0.5 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      aria-label="Number of times school opened"
+                    />
+                    <span className="text-xs font-semibold text-slate-600">Days</span>
+                  </div>
+                  <span className="hidden print:inline font-semibold text-slate-900 text-xs">
+                    {timesSchoolOpened || report.timesSchoolOpened} Days
+                  </span>
+                </>
+              ) : (
+                <span className="font-semibold text-slate-900 text-xs">
+                  {report.timesSchoolOpened} Days
+                </span>
+              )}
             </div>
             <div>
               <span className="text-[9px] sm:text-[10px] text-slate-500 uppercase font-semibold block">
@@ -907,10 +966,69 @@ export default function StudentResultSheetPage() {
                 </p>
               )}
 
-              <div className="mt-2.5 print:mt-1 flex items-end justify-between text-[11px] print:text-[8pt] text-slate-600 pt-1 print:pt-0.5 border-t border-slate-200">
-                <div className="self-end pb-0.5">
-                  Next Term Resumption Date:{" "}
-                  <strong className="text-emerald-950 font-bold">{report.nextTermBegins}</strong>
+              <div className="mt-2.5 print:mt-1 flex flex-col sm:flex-row print:flex-row sm:items-end print:items-end justify-between gap-3 text-[11px] print:text-[8pt] text-slate-600 pt-1.5 print:pt-0.5 border-t border-slate-200">
+                <div className="self-start sm:self-end pb-0.5 space-y-1.5 print:space-y-0.5">
+                  {canRate ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2 no-print">
+                        <label className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-600">Vacation Date:</span>
+                          <input
+                            type="date"
+                            value={vacationDateInput}
+                            onChange={(e) => setVacationDateInput(e.target.value)}
+                            className="px-2 py-1 text-xs font-semibold text-emerald-950 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-600">Resumption Date:</span>
+                          <input
+                            type="date"
+                            value={resumptionDateInput}
+                            onChange={(e) => setResumptionDateInput(e.target.value)}
+                            className="px-2 py-1 text-xs font-semibold text-emerald-950 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </label>
+                      </div>
+                      <div className="hidden print:block space-y-0.5">
+                        {(vacationDateInput || report.vacationDate) && (
+                          <div>
+                            Vacation Date:{" "}
+                            <strong className="text-emerald-950 font-bold">
+                              {vacationDateInput
+                                ? formatTermDateDisplay(vacationDateInput)
+                                : report.vacationDate}
+                            </strong>
+                          </div>
+                        )}
+                        <div>
+                          Next Term Resumption Date:{" "}
+                          <strong className="text-emerald-950 font-bold">
+                            {resumptionDateInput
+                              ? formatTermDateDisplay(resumptionDateInput)
+                              : report.nextTermBegins}
+                          </strong>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {report.vacationDate && (
+                        <div>
+                          Vacation Date:{" "}
+                          <strong className="text-emerald-950 font-bold">
+                            {report.vacationDate}
+                          </strong>
+                        </div>
+                      )}
+                      <div>
+                        Next Term Resumption Date:{" "}
+                        <strong className="text-emerald-950 font-bold">
+                          {report.nextTermBegins}
+                        </strong>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="text-right flex flex-col items-end">
                   {/* Director / Principal Official Signature */}

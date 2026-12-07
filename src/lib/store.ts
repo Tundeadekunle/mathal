@@ -102,6 +102,7 @@ export interface DemoTermReport {
   timesAbsent: number;
   teacherRemark: string;
   principalRemark: string;
+  vacationDate?: string;
   nextTermBegins: string;
   affectiveRating: Record<string, number>;
   psychomotorRating: Record<string, number>;

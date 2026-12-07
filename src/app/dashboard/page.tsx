@@ -30,6 +30,7 @@ import {
   formatExamDate,
   formatRemainingTime,
 } from "@/lib/cbt-availability";
+import TermCalendarSettingsCard from "@/components/TermCalendarSettingsCard";
 
 export default function DashboardOverview() {
   const { user } = useAuth();
@@ -301,6 +302,9 @@ export default function DashboardOverview() {
           </div>
         </div>
       </div>
+
+      {/* Term Vacation Date, Resumption Date & Number of Times School Opened (Teachers & Admins) */}
+      {(role === "TEACHER" || role === "ADMIN") && <TermCalendarSettingsCard />}
 
       {/* Main Action Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
