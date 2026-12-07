@@ -173,7 +173,13 @@ export default function DashboardOverview() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end md:self-center">
+          <div className="flex flex-wrap items-center gap-2 self-end md:self-center">
+            <Link
+              href="/dashboard/students"
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-400 hover:bg-amber-300 text-emerald-950 shadow-xs transition-colors"
+            >
+              Edit Pupil / Student Profiles
+            </Link>
             <Link
               href="/dashboard/subjects"
               className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition-colors"
@@ -316,11 +322,11 @@ export default function DashboardOverview() {
                     Pupils &amp; Students Directory
                   </h3>
                   <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-                    Register new learners in KG 1-2, Nursery, Basic 1-6, JSS, and SSS with automated admission IDs.
+                    Register new learners, edit pupil &amp; student profiles and names, and manage classes across KG 1-2, Nursery, Basic 1-6, JSS, and SSS.
                   </p>
                 </div>
                 <div className="mt-4 flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                  Register &amp; Manage
+                  Register, Edit &amp; Manage
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
               </Link>
