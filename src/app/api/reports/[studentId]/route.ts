@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { AFFECTIVE_DOMAINS, PSYCHOMOTOR_DOMAINS } from "@/lib/grading";
 import { formatTermDateDisplay } from "@/lib/term-dates";
+import { getAuthUserFromRequest } from "@/lib/auth";
 
 export async function GET(
   req: Request,
@@ -444,6 +445,188 @@ export async function POST(
     console.error("Save report error:", error);
     return NextResponse.json(
       { error: error.message || "Failed to save teacher evaluation." },
+      { status: 500 }
+    );
+  }
+}
+
+// Admin-only endpoint to remove a subject score record from a pupil/student's report card
+export async function DELETE(
+  req: Request,
+  { params }: { params: Promise<{ studentId: string }> }
+) {
+  try {
+    const authUser = await getAuthUserFromRequest(req);
+    if (!authUser) {
+      return NextResponse.json(
+        { error: "Authentication required. Please sign in as an administrator." },
+        { status: 401 }
+      );
+    }
+
+    if (authUser.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Forbidden. Only administrators can remove subjects from a pupil or student's report card." },
+        { status: 403 }
+      );
+    }
+
+    const { studentId } = await params;
+    const { searchParams } = new URL(req.url);
+
+    let body: Record<string, any> = {};
+    try {
+      body = await req.json();
+    } catch {
+      // Query params only is valid
+    }
+
+    const scoreId = (body.scoreId || searchParams.get("scoreId") || "").trim();
+    const subjectId = (body.subjectId || searchParams.get("subjectId") || "").trim();
+    const sessionParam = (body.session || searchParams.get("session") || "").trim();
+    const termParam = (body.term || searchParams.get("term") || "").trim();
+
+    if (!scoreId && (!subjectId || !sessionParam || !termParam)) {
+      return NextResponse.json(
+        { error: "Provide either scoreId, or subjectId with session and term to remove a subject." },
+        { status: 400 }
+      );
+    }
+
+    // Resolve student
+    const student = await prisma.student.findFirst({
+      where: {
+        OR: [
+          { id: studentId },
+          { admissionNo: { equals: studentId, mode: "insensitive" } },
+        ],
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        classLevel: true,
+        arm: true,
+      },
+    });
+
+    if (!student) {
+      return NextResponse.json({ error: "Student record not found." }, { status: 404 });
+    }
+
+    // Locate the score record ensuring it belongs to this student
+    const targetScore = await prisma.scoreRecord.findFirst({
+      where: scoreId
+        ? { id: scoreId, studentId: student.id }
+        : {
+            studentId: student.id,
+            subjectId,
+            session: sessionParam,
+            term: termParam,
+          },
+      include: {
+        subject: {
+          select: { id: true, name: true },
+        },
+      },
+    });
+
+    if (!targetScore) {
+      return NextResponse.json(
+        { error: "Subject score record not found on this student's report card." },
+        { status: 404 }
+      );
+    }
+
+    const recordSession = targetScore.session;
+    const recordTerm = targetScore.term;
+
+    // Delete score record and recalculate TermReport summary atomically
+    const summary = await prisma.$transaction(async (tx) => {
+      await tx.scoreRecord.delete({
+        where: { id: targetScore.id },
+      });
+
+      const remainingScores = await tx.scoreRecord.findMany({
+        where: {
+          studentId: student.id,
+          session: recordSession,
+          term: recordTerm,
+        },
+        select: { total: true },
+      });
+
+      const totalScore = remainingScores.reduce((sum, s) => sum + s.total, 0);
+      const averageScore =
+        remainingScores.length > 0
+          ? Math.round((totalScore / remainingScores.length) * 10) / 10
+          : 0;
+
+      // Recalculate class position among peers
+      const peers = await tx.student.findMany({
+        where: { classLevel: student.classLevel, arm: student.arm },
+        select: { id: true },
+      });
+      const peerIds = peers.map((p) => p.id);
+      const peerScores = await tx.scoreRecord.findMany({
+        where: {
+          studentId: { in: peerIds },
+          session: recordSession,
+          term: recordTerm,
+        },
+        select: { studentId: true, total: true },
+      });
+
+      const peerTotalsMap: Record<string, number> = {};
+      peerIds.forEach((pid) => {
+        peerTotalsMap[pid] = 0;
+      });
+      peerScores.forEach((ps) => {
+        peerTotalsMap[ps.studentId] = (peerTotalsMap[ps.studentId] || 0) + ps.total;
+      });
+
+      const peerRanks = Object.entries(peerTotalsMap)
+        .map(([pid, sum]) => ({ id: pid, sum }))
+        .sort((a, b) => b.sum - a.sum);
+
+      const rankIdx = peerRanks.findIndex((p) => p.id === student.id);
+      const position = rankIdx >= 0 ? rankIdx + 1 : 1;
+
+      await tx.termReport.updateMany({
+        where: {
+          studentId: student.id,
+          session: recordSession,
+          term: recordTerm,
+        },
+        data: {
+          totalScore,
+          averageScore,
+          position,
+          totalStudents: peers.length || 1,
+        },
+      });
+
+      return {
+        totalScore,
+        averageScore,
+        position,
+        totalStudents: peers.length || 1,
+        remainingSubjectCount: remainingScores.length,
+      };
+    });
+
+    return NextResponse.json({
+      success: true,
+      removedScoreId: targetScore.id,
+      removedSubjectId: targetScore.subjectId,
+      removedSubjectName: targetScore.subject.name,
+      summary,
+      message: `Removed ${targetScore.subject.name} from ${student.firstName} ${student.lastName}'s ${recordSession} (${recordTerm}) report card.`,
+    });
+  } catch (error: any) {
+    console.error("Remove report subject error:", error);
+    return NextResponse.json(
+      { error: error.message || "Failed to remove subject from report card." },
       { status: 500 }
     );
   }

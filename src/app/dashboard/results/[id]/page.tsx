@@ -61,7 +61,12 @@ export default function StudentResultSheetPage() {
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const canRate = user?.role === "TEACHER" || user?.role === "ADMIN";
+  // Admin Remove Subject Modal State
+  const [scoreToRemove, setScoreToRemove] = useState<DemoTermReport["scores"][number] | null>(null);
+  const [isRemovingScore, setIsRemovingScore] = useState(false);
+
+  const isAdmin = user?.role === "ADMIN";
+  const canRate = user?.role === "TEACHER" || isAdmin;
 
   useEffect(() => {
     async function loadReport() {
@@ -273,6 +278,62 @@ export default function StudentResultSheetPage() {
       // fallback
     } finally {
       setIsTogglingApproval(false);
+    }
+  };
+
+  const handleConfirmRemoveSubject = async () => {
+    if (!student || !scoreToRemove || !isAdmin) return;
+    setIsRemovingScore(true);
+    setSaveNotice(null);
+    setSaveError(null);
+
+    try {
+      const res = await fetch(`/api/reports/${encodeURIComponent(student.id)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scoreId: scoreToRemove.id,
+          subjectId: scoreToRemove.subjectId,
+          session,
+          term,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to remove subject from report card.");
+      }
+
+      // Immediately update local state with recalculated totals & position
+      setReport((prev) => {
+        if (!prev) return null;
+        const remaining = prev.scores.filter((s) => s.id !== scoreToRemove.id);
+        return {
+          ...prev,
+          scores: remaining,
+          totalScore: data.summary?.totalScore ?? remaining.reduce((sum, s) => sum + s.total, 0),
+          averageScore:
+            data.summary?.averageScore ??
+            (remaining.length > 0
+              ? Math.round((remaining.reduce((sum, s) => sum + s.total, 0) / remaining.length) * 10) / 10
+              : 0),
+          position: data.summary?.position ?? prev.position,
+          totalStudents: data.summary?.totalStudents ?? prev.totalStudents,
+        };
+      });
+
+      setScoreToRemove(null);
+      setSaveNotice(
+        data.message ||
+          `Removed ${scoreToRemove.subjectName} from ${student.firstName}'s report card.`
+      );
+      setTimeout(() => setSaveNotice(null), 5000);
+    } catch (err: any) {
+      setSaveError(err.message || "Could not remove subject from Neon DB.");
+      setScoreToRemove(null);
+      setTimeout(() => setSaveError(null), 5000);
+    } finally {
+      setIsRemovingScore(false);
     }
   };
 
@@ -692,12 +753,15 @@ export default function StudentResultSheetPage() {
                   </th>
                   <th className="py-2.5 sm:py-2.5 print:py-1 px-2 text-center">Grade</th>
                   <th className="py-2.5 sm:py-2.5 print:py-1 px-3 print:px-2">Remarks / Performance Summary</th>
+                  {isAdmin && (
+                    <th className="py-2.5 sm:py-2.5 px-2 text-center no-print">Action</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {report.scores.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 print:py-3 text-center text-slate-400">
+                    <td colSpan={isAdmin ? 8 : 7} className="py-8 print:py-3 text-center text-slate-400">
                       No assessment scores recorded for this term yet.
                     </td>
                   </tr>
@@ -731,6 +795,19 @@ export default function StudentResultSheetPage() {
                         <td className="py-2 sm:py-2 print:py-0.5 px-3 print:px-2 text-slate-700 font-medium">
                           {sc.remark}
                         </td>
+                        {isAdmin && (
+                          <td className="py-2 sm:py-2 px-2 text-center no-print">
+                            <button
+                              type="button"
+                              onClick={() => setScoreToRemove(sc)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] transition-colors cursor-pointer"
+                              title={`Remove ${sc.subjectName} from report card`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remove</span>
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })
@@ -747,6 +824,7 @@ export default function StudentResultSheetPage() {
                   <td colSpan={2} className="py-2 print:py-1 px-3 print:px-2 text-slate-700">
                     Grade Key: A(75-100) B(65-74) C(50-64) D(45-49) E(40-44) F(0-39)
                   </td>
+                  {isAdmin && <td className="no-print" />}
                 </tr>
               </tfoot>
             </table>
@@ -1210,6 +1288,106 @@ export default function StudentResultSheetPage() {
                   <>
                     <Check className="w-3.5 h-3.5" />
                     <span>Save to Neon DB</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Confirm Remove Subject Modal */}
+      {isAdmin && scoreToRemove && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 animate-fade-in">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center flex-shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Remove Subject from Report Card
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Admin Action &bull; {session} ({term})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isRemovingScore && setScoreToRemove(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="py-4 space-y-3 text-xs text-slate-600">
+              <p>
+                Are you sure you want to remove{" "}
+                <strong className="text-slate-900">{scoreToRemove.subjectName}</strong> from{" "}
+                <strong className="text-slate-900">
+                  {student.firstName} {student.lastName}
+                </strong>
+                &apos;s report card?
+              </p>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-4 gap-2 text-center">
+                <div>
+                  <span className="block text-[10px] text-slate-400 font-semibold">CA 1</span>
+                  <strong className="text-slate-800">{scoreToRemove.ca1}</strong>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-slate-400 font-semibold">CA 2</span>
+                  <strong className="text-slate-800">{scoreToRemove.ca2}</strong>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-slate-400 font-semibold">Exam</span>
+                  <strong className="text-slate-800">{scoreToRemove.exam}</strong>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-slate-400 font-semibold">Total</span>
+                  <strong className="text-rose-700">{scoreToRemove.total}</strong>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <span>
+                  This permanently deletes this subject&apos;s score record for{" "}
+                  <strong>
+                    {session} {term}
+                  </strong>{" "}
+                  and automatically recalculates the Grand Total, Overall Average, and Class Position.
+                </span>
+              </div>
+            </div>
+
+            <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setScoreToRemove(null)}
+                disabled={isRemovingScore}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRemoveSubject}
+                disabled={isRemovingScore}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                {isRemovingScore ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Removing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Subject</span>
                   </>
                 )}
               </button>
