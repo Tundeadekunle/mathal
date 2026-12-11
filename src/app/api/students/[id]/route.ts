@@ -288,24 +288,27 @@ export async function PATCH(
     }
 
     // 5. Commit Student + linked User updates atomically
-    const updatedStudent = await prisma.$transaction(async (tx) => {
-      if (existing.userId && Object.keys(userUpdateData).length > 0) {
-        await tx.user.update({
-          where: { id: existing.userId },
-          data: userUpdateData,
-        });
-      }
+    const updatedStudent = await prisma.$transaction(
+      async (tx) => {
+        if (existing.userId && Object.keys(userUpdateData).length > 0) {
+          await tx.user.update({
+            where: { id: existing.userId },
+            data: userUpdateData,
+          });
+        }
 
-      return tx.student.update({
-        where: { id: existing.id },
-        data: updateData,
-        include: {
-          user: {
-            select: { id: true, email: true, name: true, phone: true },
+        return tx.student.update({
+          where: { id: existing.id },
+          data: updateData,
+          include: {
+            user: {
+              select: { id: true, email: true, name: true, phone: true },
+            },
           },
-        },
-      });
-    });
+        });
+      },
+      { maxWait: 15000, timeout: 25000 }
+    );
 
     return NextResponse.json({
       success: true,

@@ -65,14 +65,15 @@ export default function StudentResultSheetPage() {
   const [scoreToRemove, setScoreToRemove] = useState<DemoTermReport["scores"][number] | null>(null);
   const [isRemovingScore, setIsRemovingScore] = useState(false);
 
-  const isAdmin = user?.role === "ADMIN";
-  const canRate = user?.role === "TEACHER" || isAdmin;
+  const isAdmin = user?.role?.toUpperCase() === "ADMIN";
+  const canRate = user?.role?.toUpperCase() === "TEACHER" || isAdmin;
 
   useEffect(() => {
     async function loadReport() {
       try {
         const res = await fetch(
-          `/api/reports/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}&term=${encodeURIComponent(term)}`
+          `/api/reports/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}&term=${encodeURIComponent(term)}`,
+          { cache: "no-store" }
         );
         if (res.ok) {
           const d = await res.json();
@@ -288,16 +289,26 @@ export default function StudentResultSheetPage() {
     setSaveError(null);
 
     try {
-      const res = await fetch(`/api/reports/${encodeURIComponent(student.id)}`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scoreId: scoreToRemove.id,
-          subjectId: scoreToRemove.subjectId,
-          session,
-          term,
-        }),
+      const deleteParams = new URLSearchParams({
+        scoreId: scoreToRemove.id,
+        subjectId: scoreToRemove.subjectId,
+        session,
+        term,
       });
+      const res = await fetch(
+        `/api/reports/${encodeURIComponent(student.id)}?${deleteParams.toString()}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scoreId: scoreToRemove.id,
+            subjectId: scoreToRemove.subjectId,
+            session,
+            term,
+          }),
+        }
+      );
 
       const data = await res.json();
       if (!res.ok) {
@@ -779,7 +790,20 @@ export default function StudentResultSheetPage() {
                     return (
                       <tr key={sc.id} className="hover:bg-slate-50">
                         <td className="py-2 sm:py-2 print:py-0.5 px-3 print:px-2 font-bold text-slate-900">
-                          {sc.subjectName}
+                          <div className="flex items-center gap-1.5">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setScoreToRemove(sc)}
+                                className="sm:hidden no-print p-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex-shrink-0 cursor-pointer"
+                                title={`Remove ${sc.subjectName} from report card`}
+                                aria-label={`Remove ${sc.subjectName} from report card`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                            <span>{sc.subjectName}</span>
+                          </div>
                         </td>
                         <td className="py-2 sm:py-2 print:py-0.5 px-2 text-center">{sc.ca1}</td>
                         <td className="py-2 sm:py-2 print:py-0.5 px-2 text-center">{sc.ca2}</td>

@@ -4,6 +4,8 @@ import { AFFECTIVE_DOMAINS, PSYCHOMOTOR_DOMAINS } from "@/lib/grading";
 import { formatTermDateDisplay } from "@/lib/term-dates";
 import { getAuthUserFromRequest } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ studentId: string }> }
@@ -105,14 +107,16 @@ export async function GET(
           },
         },
       }),
-      prisma.termSettings.findUnique({
-        where: {
-          session_term: {
-            session,
-            term,
+      prisma.termSettings
+        .findUnique({
+          where: {
+            session_term: {
+              session,
+              term,
+            },
           },
-        },
-      }),
+        })
+        .catch(() => null),
     ]);
 
     // 1. Affective Domain Ratings:
@@ -211,7 +215,10 @@ export async function GET(
       })),
     };
 
-    return NextResponse.json({ success: true, report, student });
+    return NextResponse.json(
+      { success: true, report, student },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   } catch (error: any) {
     console.error("Error generating report:", error);
     return NextResponse.json(
@@ -320,14 +327,16 @@ export async function POST(
         : undefined;
 
     // Load shared TermSettings defaults for this session & term
-    const termSettings = await prisma.termSettings.findUnique({
-      where: {
-        session_term: {
-          session,
-          term,
+    const termSettings = await prisma.termSettings
+      .findUnique({
+        where: {
+          session_term: {
+            session,
+            term,
+          },
         },
-      },
-    });
+      })
+      .catch(() => null);
 
     // Compute academic scores & totals
     const scores = await prisma.scoreRecord.findMany({
@@ -541,79 +550,77 @@ export async function DELETE(
     const recordSession = targetScore.session;
     const recordTerm = targetScore.term;
 
-    // Delete score record and recalculate TermReport summary atomically
-    const summary = await prisma.$transaction(async (tx) => {
-      await tx.scoreRecord.delete({
-        where: { id: targetScore.id },
-      });
+    // Delete score record and recalculate TermReport summary
+    await prisma.scoreRecord.delete({
+      where: { id: targetScore.id },
+    });
 
-      const remainingScores = await tx.scoreRecord.findMany({
-        where: {
-          studentId: student.id,
-          session: recordSession,
-          term: recordTerm,
-        },
-        select: { total: true },
-      });
+    const remainingScores = await prisma.scoreRecord.findMany({
+      where: {
+        studentId: student.id,
+        session: recordSession,
+        term: recordTerm,
+      },
+      select: { total: true },
+    });
 
-      const totalScore = remainingScores.reduce((sum, s) => sum + s.total, 0);
-      const averageScore =
-        remainingScores.length > 0
-          ? Math.round((totalScore / remainingScores.length) * 10) / 10
-          : 0;
+    const totalScore = remainingScores.reduce((sum, s) => sum + s.total, 0);
+    const averageScore =
+      remainingScores.length > 0
+        ? Math.round((totalScore / remainingScores.length) * 10) / 10
+        : 0;
 
-      // Recalculate class position among peers
-      const peers = await tx.student.findMany({
-        where: { classLevel: student.classLevel, arm: student.arm },
-        select: { id: true },
-      });
-      const peerIds = peers.map((p) => p.id);
-      const peerScores = await tx.scoreRecord.findMany({
-        where: {
-          studentId: { in: peerIds },
-          session: recordSession,
-          term: recordTerm,
-        },
-        select: { studentId: true, total: true },
-      });
+    // Recalculate class position among peers
+    const peers = await prisma.student.findMany({
+      where: { classLevel: student.classLevel, arm: student.arm },
+      select: { id: true },
+    });
+    const peerIds = peers.map((p) => p.id);
+    const peerScores = await prisma.scoreRecord.findMany({
+      where: {
+        studentId: { in: peerIds },
+        session: recordSession,
+        term: recordTerm,
+      },
+      select: { studentId: true, total: true },
+    });
 
-      const peerTotalsMap: Record<string, number> = {};
-      peerIds.forEach((pid) => {
-        peerTotalsMap[pid] = 0;
-      });
-      peerScores.forEach((ps) => {
-        peerTotalsMap[ps.studentId] = (peerTotalsMap[ps.studentId] || 0) + ps.total;
-      });
+    const peerTotalsMap: Record<string, number> = {};
+    peerIds.forEach((pid) => {
+      peerTotalsMap[pid] = 0;
+    });
+    peerScores.forEach((ps) => {
+      peerTotalsMap[ps.studentId] = (peerTotalsMap[ps.studentId] || 0) + ps.total;
+    });
 
-      const peerRanks = Object.entries(peerTotalsMap)
-        .map(([pid, sum]) => ({ id: pid, sum }))
-        .sort((a, b) => b.sum - a.sum);
+    const peerRanks = Object.entries(peerTotalsMap)
+      .map(([pid, sum]) => ({ id: pid, sum }))
+      .sort((a, b) => b.sum - a.sum);
 
-      const rankIdx = peerRanks.findIndex((p) => p.id === student.id);
-      const position = rankIdx >= 0 ? rankIdx + 1 : 1;
+    const rankIdx = peerRanks.findIndex((p) => p.id === student.id);
+    const position = rankIdx >= 0 ? rankIdx + 1 : 1;
 
-      await tx.termReport.updateMany({
-        where: {
-          studentId: student.id,
-          session: recordSession,
-          term: recordTerm,
-        },
-        data: {
-          totalScore,
-          averageScore,
-          position,
-          totalStudents: peers.length || 1,
-        },
-      });
-
-      return {
+    await prisma.termReport.updateMany({
+      where: {
+        studentId: student.id,
+        session: recordSession,
+        term: recordTerm,
+      },
+      data: {
         totalScore,
         averageScore,
         position,
         totalStudents: peers.length || 1,
-        remainingSubjectCount: remainingScores.length,
-      };
+      },
     });
+
+    const summary = {
+      totalScore,
+      averageScore,
+      position,
+      totalStudents: peers.length || 1,
+      remainingSubjectCount: remainingScores.length,
+    };
 
     return NextResponse.json({
       success: true,

@@ -3,6 +3,8 @@ import prisma from "@/lib/prisma";
 import { getAuthUserFromRequest } from "@/lib/auth";
 import { formatTermDateDisplay } from "@/lib/term-dates";
 
+export const dynamic = "force-dynamic";
+
 const DEFAULT_TIMES_SCHOOL_OPENED = 120;
 const DEFAULT_RESUMPTION_DATE = "January 12, 2026";
 
@@ -94,49 +96,52 @@ async function handleSaveTermSettings(req: Request) {
 
     const updatedBy = `${authUser.name} (${authUser.role})`;
 
-    const { saved, syncedReportsCount } = await prisma.$transaction(async (tx) => {
-      const upserted = await tx.termSettings.upsert({
-        where: {
-          session_term: {
+    const { saved, syncedReportsCount } = await prisma.$transaction(
+      async (tx) => {
+        const upserted = await tx.termSettings.upsert({
+          where: {
+            session_term: {
+              session,
+              term,
+            },
+          },
+          create: {
+            session,
+            term,
+            vacationDate: formattedVacation,
+            resumptionDate: formattedResumption,
+            timesSchoolOpened: rawDays,
+            updatedBy,
+          },
+          update: {
+            vacationDate: formattedVacation,
+            resumptionDate: formattedResumption,
+            timesSchoolOpened: rawDays,
+            updatedBy,
+          },
+        });
+
+        // Keep existing TermReport records for this session & term synchronized
+        const reportUpdateData: Record<string, any> = {
+          timesSchoolOpened: rawDays,
+          vacationDate: formattedVacation,
+        };
+        if (formattedResumption !== null) {
+          reportUpdateData.nextTermBegins = formattedResumption;
+        }
+
+        const synced = await tx.termReport.updateMany({
+          where: {
             session,
             term,
           },
-        },
-        create: {
-          session,
-          term,
-          vacationDate: formattedVacation,
-          resumptionDate: formattedResumption,
-          timesSchoolOpened: rawDays,
-          updatedBy,
-        },
-        update: {
-          vacationDate: formattedVacation,
-          resumptionDate: formattedResumption,
-          timesSchoolOpened: rawDays,
-          updatedBy,
-        },
-      });
+          data: reportUpdateData,
+        });
 
-      // Keep existing TermReport records for this session & term synchronized
-      const reportUpdateData: Record<string, any> = {
-        timesSchoolOpened: rawDays,
-        vacationDate: formattedVacation,
-      };
-      if (formattedResumption !== null) {
-        reportUpdateData.nextTermBegins = formattedResumption;
-      }
-
-      const synced = await tx.termReport.updateMany({
-        where: {
-          session,
-          term,
-        },
-        data: reportUpdateData,
-      });
-
-      return { saved: upserted, syncedReportsCount: synced.count };
-    });
+        return { saved: upserted, syncedReportsCount: synced.count };
+      },
+      { maxWait: 15000, timeout: 25000 }
+    );
 
     return NextResponse.json({
       success: true,
